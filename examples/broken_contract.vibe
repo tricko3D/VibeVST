@@ -1,0 +1,15 @@
+fn crush(x: float, bits: float) -> float
+    ensures { result in -1.0 to 1.0 }
+{
+    let steps = pow(2.0, bits)
+    return floor(x * steps + 0.5) / steps
+}
+
+effect Crusher {
+    param bits = 8.0 in 1.0 to 16.0
+    param drive = 0dB in 0dB to 12dB
+
+    process(input: Stereo) -> Stereo {
+        return crush(input * drive, bits)
+    }
+}

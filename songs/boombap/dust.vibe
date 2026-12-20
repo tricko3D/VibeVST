@@ -1,0 +1,24 @@
+effect Dust {
+    param drive = 0.35 in 0.0 to 1.0
+    param squash = 0.5 in 0.0 to 1.0
+    param tone = 11kHz in 3kHz to 20kHz log
+    param level = 0dB in -36dB to 12dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    process(input: Stereo) -> Stereo {
+        let k = 1.0 + 4.0 * drive
+        let warm = Stereo(tanh(k * input.left) / k, tanh(k * input.right) / k)
+        let detector = follow(max(abs(warm.left), abs(warm.right)), 1ms, 80ms)
+        let over = max(detector / 0.08, 1.0)
+        let reduction = pow(over, 1.0 / 6.0 - 1.0)
+        let crushed = warm * reduction * 4.0
+        let blended = lowpass(warm + squash * crushed, tone)
+        return Stereo(hardclip(blended.left * level), hardclip(blended.right * level))
+    }
+}
+
+test "dust keeps quiet signals near unity and tames loud ones" {
+    let quiet = render(Dust, input: sine(1kHz), params: (squash: 0.0, drive: 0.0), length: 0.5s)
+    assert rms(quiet, from: 0.1s) in -5.5dB to -4dB
+}

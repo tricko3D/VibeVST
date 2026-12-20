@@ -1,0 +1,59 @@
+fn decay(time: Time) -> float {
+    state level = 1.0
+    let current = level
+    level = level * exp(-1.0 / max(samples(time), 1.0))
+    return current
+}
+
+fn reflections(x: float, times: [Time; 4], gains: [float; 4], tail: Time, feedback: float) -> float {
+    state line = delayline(80ms)
+    let late = line.read(tail)
+    line.write(x + feedback * late)
+    var sum = 0.0
+    for i in 0..4 {
+        sum += gains[i] * line.read(times[i])
+    }
+    return sum
+}
+
+instrument Snare {
+    voices 6
+    steal oldest
+
+    param tune = 190Hz in 120Hz to 320Hz log
+    param snap = 0.6 in 0.0 to 1.0
+    param length = 160ms in 60ms to 500ms log
+    param room = 0.35 in 0.0 to 1.0
+    param level = -6dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let v = note.velocity
+        let bend = 1.0 + 0.06 * decay(15ms)
+        let head = sine(tune * bend) * decay(55ms) * 0.7 + sine(tune * 1.76 * bend) * decay(35ms) * 0.35
+        let n = noise()
+        let wires = highpass(lowpass(n, mix(3.5kHz, 9kHz, v)), 1.6kHz) * decay(length / 4.6 * (0.5 + 0.5 * v)) * snap * 1.2
+        let crack = bandpass(n, 3.2kHz, 0.9) * decay(3ms) * 1.5 * v
+        let y = head * (0.5 + 0.5 * v) + wires + crack
+        let shaped = tanh(1.6 * y) / tanh(1.6) * pow(v, 1.5)
+        done when note.age > 0.8s
+        return Stereo(shaped, shaped)
+    }
+
+
+    process(signal: Stereo) -> Stereo {
+        let dry = highpass(signal.left, 90Hz)
+        let send = lowpass(dry, 5kHz)
+        let left = reflections(send, [9.3ms, 17.1ms, 26.5ms, 37.0ms], [0.5, 0.35, 0.25, 0.18], 43ms, 0.35)
+        let right = reflections(send, [11.7ms, 21.2ms, 31.8ms, 41.5ms], [0.5, 0.35, 0.25, 0.18], 47ms, 0.35)
+        return Stereo(hardclip((dry + room * left) * level), hardclip((dry + room * right) * level))
+    }
+}
+
+test "a full snare cracks and a ghost note stays quiet" {
+    let full = render(Snare, notes: [note(38, at: 0s, length: 0.1s, velocity: 1.0)], length: 0.5s)
+    let ghost = render(Snare, notes: [note(38, at: 0s, length: 0.1s, velocity: 0.25)], length: 0.5s)
+    assert peak(full, to: 0.05s) > -12dB
+    assert peak(ghost, to: 0.05s) < -20dB
+}

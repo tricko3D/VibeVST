@@ -1,0 +1,13 @@
+[package]
+name = "vibe-host"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+vibe-ir.workspace = true
+vibe-compiler.workspace = true
+vibe-engine.workspace = true
+vibe-cli = { path = "../vibe-cli" }
+serde_json.workspace = true
+vst3 = "0.3"

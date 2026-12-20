@@ -1,0 +1,15 @@
+instrument Synth {
+    param cutoff = 3kHz in 40Hz to 18kHz log
+    param release = 300ms in 5ms to 4s log
+    param volume = -12dB in -48dB to 0dB smooth 20ms
+
+    voice(note: Note) -> Stereo {
+        let amp = adsr(note.gate, attack: 5ms, decay: 200ms, sustain: 0.7, release: release)
+        let tone = lowpass(saw(note.freq), cutoff)
+        return tone * amp * note.velocity
+    }
+
+    process(signal: Stereo) -> Stereo {
+        return softclip(signal * volume)
+    }
+}

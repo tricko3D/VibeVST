@@ -1,0 +1,5 @@
+target/
+out/
+*.wav
+__pycache__/
+.DS_Store

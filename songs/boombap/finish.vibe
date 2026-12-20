@@ -1,0 +1,54 @@
+effect Finish {
+    param glue = 0.5 in 0.0 to 1.0
+    param drive = 0.2 in 0.0 to 1.0
+    param push = 0dB in -12dB to 18dB smooth 50ms
+    param ceiling = -1dB in -6dB to 0dB
+
+    ensures { abs(output) <= 1.0 }
+
+    process(input: Stereo) -> Stereo {
+        state energy = 0.0
+        let side = highpass(mono(input), 90Hz)
+        let c = exp(-1.0 / samples(30ms))
+        energy = side * side + (energy - side * side) * c
+        let threshold = -10.0 - 12.0 * glue
+        let over = max(db(max(sqrt(energy), 0.00001)) - threshold, 0.0)
+        let reduction = follow(over * 0.5, 15ms, 250ms)
+        let glued = input * from_db(-reduction) * push
+
+        let k = 1.0 + 2.0 * drive
+        let taped = Stereo(tanh(k * glued.left) / k, tanh(k * glued.right) / k)
+
+        state late_left = delayline(10ms)
+        state late_right = delayline(10ms)
+        state held = 1.0
+        state hold = 0ms
+        state gain = 1.0
+        let lookahead = 2ms
+        let peak_level = max(abs(taped.left), abs(taped.right))
+        let wanted = min(1.0, ceiling / max(peak_level, 0.000001))
+        if wanted <= held {
+            held = wanted
+            hold = lookahead
+        } else {
+            hold = hold - 1.0 / samplerate
+            if hold <= 0s {
+                held = wanted
+            }
+        }
+        let fall = exp(-4.0 / samples(lookahead))
+        let rise = exp(-1.0 / samples(120ms))
+        gain = held + (gain - held) * (if held < gain { fall } else { rise })
+        late_left.write(taped.left)
+        late_right.write(taped.right)
+        let out_left = late_left.read(lookahead) * gain
+        let out_right = late_right.read(lookahead) * gain
+        return Stereo(clamp(out_left, -ceiling, ceiling), clamp(out_right, -ceiling, ceiling))
+    }
+}
+
+test "the limiter holds the ceiling" {
+    let out = render(Finish, input: sine(100Hz), params: (push: 18dB, ceiling: -3dB), length: 1s)
+    assert peak(out, from: 0.1s) <= -2.99dB
+    assert rms(out, from: 0.1s) > -9dB
+}

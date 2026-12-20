@@ -1,0 +1,65 @@
+fn decay(time: Time) -> float {
+    state level = 1.0
+    let current = level
+    level = level * exp(-1.0 / max(samples(time), 1.0))
+    return current
+}
+
+fn is(note: Note, key: float) -> bool {
+    return abs(note.pitch - key) < 0.5
+}
+
+instrument Hats {
+    voices 10
+    steal oldest
+
+    param tone = 0.5 in 0.0 to 1.0
+    param closed = 45ms in 20ms to 150ms log
+    param open = 420ms in 150ms to 1.5s log
+    param place = 0.25 in -1.0 to 1.0
+    param level = -6dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let v = note.velocity
+        let n = noise()
+        let metal = square(317Hz) * square(463Hz) + 0.7 * square(541Hz) * square(793Hz)
+        let sizzle = highpass(bandpass(0.75 * n + 0.35 * metal, mix(7kHz, 11kHz, tone), 1.1), 6kHz)
+
+        let opened = is(note, 46.0)
+        let pedal = is(note, 44.0)
+        let tambourine = is(note, 54.0)
+        let shaker = is(note, 82.0)
+
+        let hat_time = if opened { open } else if pedal { 25ms } else { closed * (0.7 + 0.6 * v) }
+        let choke = if opened { adsr(note.gate, attack: 0.1ms, decay: 1ms, sustain: 1.0, release: 25ms) } else { 1.0 }
+        let hat = sizzle * decay(hat_time / 4.6) * choke * (if pedal { 0.5 } else { 1.0 })
+
+        let jingle_noise = bandpass(n, 7.5kHz, 2.0) + 0.7 * bandpass(n, 10.5kHz, 3.0)
+        let t = note.age
+        let jingles = exp(-t / 30ms) + (if t > 12ms { 0.6 * exp(-(t - 12ms) / 40ms) } else { 0.0 }) + (if t > 27ms { 0.4 * exp(-(t - 27ms) / 60ms) } else { 0.0 })
+        let tamb = jingle_noise * jingles * 0.8
+
+        let shake_env = min(t / 6ms, 1.0) * exp(-max(t - 6ms, 0ms) / 45ms)
+        let shake = bandpass(n, 5.5kHz, 1.5) * shake_env * 0.9
+
+        let y = (if tambourine { tamb } else if shaker { shake } else { hat }) * v
+        done when note.age > 2s
+        return Stereo(y, y)
+    }
+
+
+    process(signal: Stereo) -> Stereo {
+        let y = highpass(signal.left, 300Hz) * level
+        let p = clamp(place, -1.0, 1.0)
+        return Stereo(hardclip(y * min(1.0, 1.0 - p)), hardclip(y * min(1.0, 1.0 + p)))
+    }
+}
+
+test "a closed hat is short and an open hat rings" {
+    let shut = render(Hats, notes: [note(42, at: 0s, length: 0.05s)], length: 0.5s)
+    let ringing = render(Hats, notes: [note(46, at: 0s, length: 0.5s)], length: 0.5s)
+    assert rms(shut, from: 0.2s, to: 0.3s) < -60dB
+    assert rms(ringing, from: 0.2s, to: 0.3s) > -45dB
+}

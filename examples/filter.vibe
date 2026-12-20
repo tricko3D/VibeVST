@@ -1,0 +1,50 @@
+fn tpt_svf(x: float, cutoff: Freq, resonance: float)
+    requires { cutoff > 0Hz }
+{
+    let g = tan(pi * min(cutoff, 0.49 * samplerate) / samplerate)
+    let k = 2.0 - 2.0 * clamp(resonance, 0.0, 0.99)
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    let a3 = g * a2
+
+    state ic1 = 0.0
+    state ic2 = 0.0
+
+    let v3 = x - ic2
+    let v1 = a1 * ic1 + a2 * v3
+    let v2 = ic2 + a2 * ic1 + a3 * v3
+    ic1 = 2.0 * v1 - ic1
+    ic2 = 2.0 * v2 - ic2
+
+    return (lp: v2, bp: v1, hp: x - k * v1 - v2, notch: x - k * v1)
+}
+
+effect Filter {
+    param mode = "lowpass" in ["lowpass", "bandpass", "highpass", "notch"]
+    param cutoff = 1kHz in 20Hz to 20kHz log
+    param resonance = 0.3 in 0.0 to 0.95
+
+    process(input: Stereo) -> Stereo {
+        let f = tpt_svf(input, cutoff, resonance)
+        if mode == "lowpass" {
+            return f.lp
+        }
+        if mode == "bandpass" {
+            return f.bp
+        }
+        if mode == "highpass" {
+            return f.hp
+        }
+        return f.notch
+    }
+}
+
+test "lowpass removes high frequencies" {
+    let out = render(Filter, input: sine(10kHz), params: (mode: "lowpass", cutoff: 200Hz), length: 1s)
+    assert rms(out, from: 0.5s) < -40dB
+}
+
+test "highpass passes high frequencies" {
+    let out = render(Filter, input: sine(10kHz), params: (mode: "highpass", cutoff: 200Hz), length: 1s)
+    assert rms(out, from: 0.5s) > -6dB
+}

@@ -1,0 +1,8 @@
+effect Tone {
+    param cutoff = 18kHz in 40Hz to 18kHz log
+    param gain = 0dB in -24dB to 12dB smooth 20ms
+
+    process(input: Stereo) -> Stereo {
+        return lowpass(input, cutoff) * gain
+    }
+}

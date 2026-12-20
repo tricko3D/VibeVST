@@ -1,0 +1,52 @@
+instrument Drums {
+    voices 16
+    steal oldest
+
+    param kick_pitch = 50Hz in 35Hz to 90Hz
+    param kick_length = 300ms in 80ms to 900ms log
+    param snare_gate = 230ms in 60ms to 600ms
+    param hat_length = 45ms in 10ms to 300ms log
+    param level = -6dB in -36dB to 0dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let t = note.age
+        let is_kick = if note.pitch <= 36.0 { 1.0 } else { 0.0 }
+        let is_snare = if note.pitch > 36.0 && note.pitch < 42.0 { 1.0 } else { 0.0 }
+        let is_hat = if note.pitch >= 42.0 && note.pitch < 46.0 { 1.0 } else { 0.0 }
+        let is_open = if note.pitch >= 46.0 { 1.0 } else { 0.0 }
+
+        let sweep = kick_pitch + 140Hz * exp(-t / 30ms)
+        let kick = sine(sweep) * exp(-t / kick_length) + 0.2 * noise() * exp(-t / 2ms)
+
+        let gated = clamp(1.0 - (t - snare_gate) / 20ms, 0.0, 1.0)
+        let crack = (sine(185Hz) + 0.6 * sine(330Hz)) * exp(-t / 60ms)
+        let wash = bandpass(noise(), 2.2kHz, 0.6) * exp(-t / 500ms)
+        let snare = (0.6 * crack + 1.4 * wash) * gated
+
+        let metal = square(205.3Hz) + square(304.4Hz) + square(369.6Hz) + square(522.7Hz) + square(540Hz) + square(800Hz)
+        let shimmer = highpass(0.25 * metal + noise(), 7kHz, 0.9)
+        let hat = shimmer * exp(-t / hat_length)
+        let open = shimmer * exp(-t / (hat_length * 6.0))
+
+        let center = (is_kick * kick + is_snare * snare) * note.velocity
+        let side = (is_hat * hat * 0.5 + is_open * open * 0.4) * note.velocity
+        done when t > 2s
+        return pan(center, 0.0) + pan(side, 0.3)
+    }
+
+    process(signal: Stereo) -> Stereo {
+        return softclip(signal * level)
+    }
+}
+
+test "the kick lands with low energy" {
+    let out = render(Drums, notes: [note(36, at: 0s, length: 0.1s)], length: 0.5s)
+    assert peak(out, from: 0s, to: 0.1s) > -18dB
+}
+
+test "the gated snare stops dead after the gate" {
+    let out = render(Drums, notes: [note(38, at: 0s, length: 0.1s)], length: 0.6s)
+    assert peak(out, from: 0.3s, to: 0.6s) < -60dB
+}

@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/vibe-ir",
+    "crates/vibe-compiler",
+    "crates/vibe-engine",
+    "crates/vibe-cli",
+    "crates/vibe-plugin",
+    "crates/vibe-host",
+    "crates/xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+vibe-ir = { path = "crates/vibe-ir" }
+vibe-compiler = { path = "crates/vibe-compiler" }
+vibe-engine = { path = "crates/vibe-engine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+hound = "3"
+midly = { version = "0.5", default-features = false, features = ["alloc", "std"] }
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,9 @@
+[package]
+name = "vibe-compiler"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+vibe-ir.workspace = true
+serde.workspace = true

@@ -1,0 +1,78 @@
+{
+  "rate": 44100,
+  "tracks": {
+    "kick": {
+      "program": "kick.vibe",
+      "volume_db": 0,
+      "bus": "drums",
+      "params": {}
+    },
+    "snare": {
+      "program": "snare.vibe",
+      "volume_db": -2,
+      "bus": "drums",
+      "reverb_db": -14,
+      "params": {}
+    },
+    "hats": {
+      "program": "hats.vibe",
+      "volume_db": -3,
+      "bus": "drums",
+      "params": {}
+    },
+    "bass": {
+      "program": "upright.vibe",
+      "volume_db": 1,
+      "params": {}
+    },
+    "guitar": {
+      "program": "guitar.vibe",
+      "volume_db": 5,
+      "reverb_db": -12,
+      "params": {
+        "place": "-0.2"
+      }
+    },
+    "rhodes": {
+      "program": "rhodes.vibe",
+      "volume_db": 0,
+      "reverb_db": -12,
+      "params": {
+        "level": "-16dB"
+      }
+    },
+    "vibes": {
+      "program": "vibes.vibe",
+      "volume_db": -3,
+      "reverb_db": -8,
+      "params": {
+        "place": "0.3"
+      }
+    }
+  },
+  "buses": {
+    "drums": {
+      "program": "dust.vibe",
+      "volume_db": 0,
+      "params": {
+        "squash": "0.35",
+        "level": "-4dB",
+        "tone": "14kHz"
+      }
+    },
+    "reverb": {
+      "program": "room.vibe",
+      "volume_db": 0,
+      "params": {
+        "size": "0.78"
+      }
+    }
+  },
+  "master": {
+    "program": "finish.vibe",
+    "params": {
+      "push": "4dB",
+      "drive": "0.15"
+    }
+  }
+}

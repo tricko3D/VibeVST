@@ -1,0 +1,37 @@
+instrument SuperSaw {
+    voices 16
+    steal oldest
+
+    param cutoff = 2kHz in 40Hz to 18kHz log
+    param resonance = 0.2 in 0.0 to 0.95
+    param env_amount = 24st in 0st to 48st
+    param detune = 12ct in 0ct to 50ct
+    param release = 400ms in 5ms to 4s log
+    param volume = -6dB in -48dB to 0dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let amp = adsr(note.gate, attack: 5ms, decay: 300ms, sustain: 0.6, release: release)
+        let sweep = adsr(note.gate, attack: 1ms, decay: 400ms, sustain: 0.0, release: release)
+        let center = saw(note.freq)
+        let left = saw(note.freq / detune) + 0.5 * center
+        let right = saw(note.freq * detune) + 0.5 * center
+        let filtered = svf(Stereo(left, right), cutoff * pow(env_amount, sweep), resonance)
+        return filtered.lp * amp * note.velocity
+    }
+
+    process(signal: Stereo) -> Stereo {
+        return softclip(signal * volume)
+    }
+}
+
+test "A4 sounds at 440 Hz" {
+    let out = render(SuperSaw, notes: [note(69, at: 0s, length: 1s)], length: 1.5s)
+    assert pitch(out, from: 0.2s, to: 0.9s) in 430Hz to 450Hz
+}
+
+test "a released note fades to silence" {
+    let out = render(SuperSaw, notes: [note(60, at: 0s, length: 0.5s)], length: 6s)
+    assert peak(out, from: 5s) < -90dB
+}

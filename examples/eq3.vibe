@@ -1,0 +1,32 @@
+effect Eq3 {
+    param low_freq = 120Hz in 20Hz to 500Hz log
+    param low_gain = 0dB in -15dB to 15dB
+    param mid_freq = 1kHz in 200Hz to 8kHz log
+    param mid_gain = 0dB in -15dB to 15dB
+    param mid_q = 0.7 in 0.1 to 10.0 log
+    param high_freq = 8kHz in 2kHz to 18kHz log
+    param high_gain = 0dB in -15dB to 15dB
+    param output = 0dB in -24dB to 12dB smooth 20ms
+
+    process(input: Stereo) -> Stereo {
+        let low = lowshelf(input, low_freq, gain: low_gain)
+        let mid = peak(low, mid_freq, q: mid_q, gain: mid_gain)
+        let high = highshelf(mid, high_freq, gain: high_gain)
+        return high * output
+    }
+}
+
+test "a flat EQ leaves a sine unchanged" {
+    let out = render(Eq3, input: sine(1kHz), length: 1s)
+    assert rms(out, from: 0.5s) in -3.1dB to -2.9dB
+}
+
+test "the mid band boosts at its center" {
+    let out = render(Eq3, input: sine(1kHz), params: (mid_gain: 12dB), length: 1s)
+    assert rms(out, from: 0.5s) in 8.8dB to 9.2dB
+}
+
+test "the low shelf cuts the bass" {
+    let out = render(Eq3, input: sine(40Hz), params: (low_gain: -15dB), length: 1s)
+    assert rms(out, from: 0.5s) in -18.5dB to -17.5dB
+}

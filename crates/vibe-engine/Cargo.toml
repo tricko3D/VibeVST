@@ -1,0 +1,11 @@
+[package]
+name = "vibe-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+vibe-ir.workspace = true
+
+[dev-dependencies]
+vibe-compiler.workspace = true

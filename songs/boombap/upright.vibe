@@ -1,0 +1,75 @@
+fn decay(time: Time) -> float {
+    state level = 1.0
+    let current = level
+    level = level * exp(-1.0 / max(samples(time), 1.0))
+    return current
+}
+
+instrument Upright {
+    voices 3
+    steal oldest
+
+    param tone = 0.3 in 0.05 to 0.95
+    param thump = 0.6 in 0.0 to 1.0
+    param ring = 2.2s in 0.3s to 8s log
+    param sub = 0.45 in 0.0 to 1.0
+    param growl = 0.3 in 0.0 to 1.0
+    param level = -6dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        state string = delayline(80ms)
+        state hand = delayline(40ms)
+        state previous = 0.0
+
+        let v = note.velocity
+        let period = 1.0 / note.freq
+        let first = note.age < period
+
+        let burst = if first { noise() } else { 0.0 }
+        let pulse = if first { sin(pi * note.age / period) } else { 0.0 }
+        let soft = lowpass(burst, mix(300Hz, 1.6kHz, v)) * 0.6 + pulse * thump
+        hand.write(soft)
+        let excite = (soft - hand.read(0.22 * period)) * v
+
+        let held = pow(0.001, period / ring)
+        let muted = pow(0.001, period / 70ms)
+        let feedback = lag(if note.gate { held } else { muted }, 6ms)
+
+        let damping = 1.0 - tone
+        let back = string.read_cubic(period * (1.0 - 0.004 * v * decay(40ms)) - 0.5 * damping / samplerate)
+        let damped = back - 0.5 * damping * (back - previous)
+        previous = back
+        let y = excite + feedback * damped
+        string.write(y)
+
+        let low = sin(tau * phasor(note.freq)) * decay(ring / 5.0) * ar(note.gate, 4ms, 60ms) * sub * v
+        let out = 0.9 * y + 0.6 * low
+        return Stereo(out, out)
+    }
+
+    process(signal: Stereo) -> Stereo {
+        var y = dcblock(signal.left)
+        y = peak(y, 72Hz, 2.0, from_db(3.0))
+        y = peak(y, 240Hz, 2.5, from_db(2.5))
+        y = peak(y, 520Hz, 1.5, from_db(-2.5))
+        y = lowpass(y, 3.2kHz)
+        y = highpass(y, 32Hz)
+        let k = 1.0 + 3.0 * growl
+        y = tanh(k * y) / k
+        let out = hardclip(y * level)
+        return Stereo(out, out)
+    }
+}
+
+test "the bass plays in tune" {
+    let out = render(Upright, notes: [note(38, at: 0s, length: 1s)], length: 1s)
+    assert pitch(out, from: 0.2s, to: 0.7s) in 72Hz to 75Hz
+}
+
+test "the bass fades and stops" {
+    let out = render(Upright, notes: [note(33, at: 0s, length: 0.4s)], length: 1.2s)
+    assert rms(out, from: 0.02s, to: 0.3s) > -30dB
+    assert rms(out, from: 0.9s, to: 1.2s) < -70dB
+}

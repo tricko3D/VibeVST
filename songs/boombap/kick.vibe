@@ -1,0 +1,45 @@
+fn decay(time: Time) -> float {
+    state level = 1.0
+    let current = level
+    level = level * exp(-1.0 / max(samples(time), 1.0))
+    return current
+}
+
+instrument Kick {
+    voices 3
+    steal oldest
+
+    param tune = 52Hz in 35Hz to 90Hz log
+    param punch = 0.6 in 0.0 to 1.0
+    param length = 380ms in 100ms to 1.2s log
+    param click = 0.4 in 0.0 to 1.0
+    param drive = 0.4 in 0.0 to 1.0
+    param level = -6dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let v = note.velocity
+        let f = tune * (1.0 + punch * 2.5 * decay(28ms))
+        let body = sine(f) * (0.6 * decay(length / 4.6) + 0.4 * decay(60ms))
+        let knock = sine(f * 2.1) * decay(30ms) * 0.25
+        let beater = highpass(noise(), 1.2kHz) * decay(3ms) * click
+        let k = 1.0 + 3.0 * drive
+        let y = tanh(k * (body + knock + beater) * v) / tanh(k)
+        done when note.age > length * 1.5
+        return Stereo(y, y)
+    }
+
+
+    process(signal: Stereo) -> Stereo {
+        let y = lowpass(highpass(signal.left, 28Hz), 9kHz)
+        let out = hardclip(y * level)
+        return Stereo(out, out)
+    }
+}
+
+test "the kick hits hard and low" {
+    let out = render(Kick, notes: [note(36, at: 0s, length: 0.1s)], length: 1s)
+    assert peak(out, to: 0.1s) > -14dB
+    assert rms(out, from: 0.7s) < -70dB
+}

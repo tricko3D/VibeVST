@@ -1,0 +1,33 @@
+instrument Lead {
+    voices 6
+    steal oldest
+
+    param brightness = 2.2kHz in 300Hz to 10kHz log
+    param resonance = 0.3 in 0.0 to 0.9
+    param vibrato = 20ct in 0ct to 60ct
+    param tail = 260ms in 20ms to 2s log
+    param level = -5dB in -36dB to 0dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let depth = clamp((note.age - 250ms) / 400ms, 0.0, 1.0)
+        let freq = note.freq * pow(vibrato, depth * sine(5.6Hz))
+        let amp = adsr(note.gate, attack: 4ms, decay: 300ms, sustain: 0.75, release: tail)
+        let bite = adsr(note.gate, attack: 2ms, decay: 220ms, sustain: 0.2, release: tail)
+        let left = saw(freq * 0.997) + 0.5 * square(freq * 1.0015)
+        let right = saw(freq * 1.003) + 0.5 * square(freq * 0.9985)
+        let cutoff = min(brightness * pow(4.0, bite), 15kHz)
+        let filtered = svf(Stereo(left, right), cutoff, resonance)
+        return filtered.lp * amp * (0.4 + 0.6 * note.velocity) * 0.45
+    }
+
+    process(signal: Stereo) -> Stereo {
+        return softclip(signal * level)
+    }
+}
+
+test "the lead plays in tune" {
+    let out = render(Lead, notes: [note(69, at: 0s, length: 0.2s)], length: 0.3s)
+    assert pitch(out, from: 0.05s, to: 0.2s) in 430Hz to 450Hz
+}

@@ -1,0 +1,112 @@
+fn decay(time: Time) -> float {
+    state level = 1.0
+    let current = level
+    level = level * exp(-1.0 / max(samples(time), 1.0))
+    return current
+}
+
+fn balance(x: Stereo, position: float) -> Stereo {
+    let p = clamp(position, -1.0, 1.0)
+    return Stereo(x.left * min(1.0, 1.0 - p), x.right * min(1.0, 1.0 + p))
+}
+
+fn compression(x: float, threshold: float, ratio: float, attack: Time, release: Time) -> float {
+    let level = follow(x, attack, release)
+    let over = max(level / threshold, 1.0)
+    return pow(over, 1.0 / ratio - 1.0)
+}
+
+fn reflections(x: float, times: [Time; 4], gains: [float; 4], tail: Time, feedback: float) -> float {
+    state line = delayline(80ms)
+    let late = line.read(tail)
+    line.write(x + feedback * late)
+    var sum = 0.0
+    for i in 0..4 {
+        sum += gains[i] * line.read(times[i])
+    }
+    return sum
+}
+
+fn string_loop(excite: float, period: Time, damping: float, feedback: float) -> float {
+    state line = delayline(60ms)
+    state previous = 0.0
+    let back = line.read_cubic(period - 0.5 * damping / samplerate)
+    let damped = back - 0.5 * damping * (back - previous)
+    previous = back
+    let y = excite + feedback * damped
+    line.write(y)
+    return y
+}
+
+instrument Guitar {
+    voices 14
+    steal oldest
+
+    param tone = 0.55 in 0.05 to 0.95
+    param pluck = 0.5 in 0.0 to 1.0
+    param position = 0.14 in 0.05 to 0.45
+    param ring = 5s in 0.5s to 12s log
+    param body = 0.6 in 0.0 to 1.0
+    param spread = 1.0 in 0.0 to 1.0
+    param room = 0.25 in 0.0 to 1.0
+    param squeeze = 0.6 in 0.0 to 1.0
+    param place = 0.0 in -1.0 to 1.0
+    param level = -6dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        state hand = delayline(30ms)
+
+        let v = note.velocity
+        let period = 1.0 / note.freq
+        let glide = 1.0 - 0.0025 * v * decay(60ms)
+
+        let burst = if note.age < period { noise() } else { 0.0 }
+        let soft = lowpass(burst, mix(900Hz, 7kHz, pluck * (0.3 + 0.7 * v)))
+        hand.write(soft)
+        let excite = (soft - hand.read(position * period)) * v
+
+        let t60 = ring * clamp(pow(82Hz / note.freq, 0.35), 0.25, 1.0)
+        let held = pow(0.001, period / t60)
+        let muted = pow(0.001, period / 90ms)
+        let feedback = lag(if note.gate { held } else { muted }, 8ms)
+
+        let damping = 1.0 - tone
+        let a = string_loop(excite, period * glide, damping, feedback)
+        let b = string_loop(excite, period * glide * 1.0007, damping, feedback * 0.99985)
+
+        let nail = highpass(noise(), 2.5kHz) * decay(4ms) * 0.06 * v * pluck
+        return Stereo(0.62 * a + 0.38 * b + nail, 0.38 * a + 0.62 * b + nail)
+    }
+
+    process(signal: Stereo) -> Stereo {
+        var y = dcblock(signal)
+        y = peak(y, 98Hz, 6.0, from_db(9.0 * body))
+        y = peak(y, 205Hz, 5.0, from_db(6.0 * body))
+        y = peak(y, 400Hz, 3.0, from_db(3.0 * body))
+        y = peak(y, 850Hz, 1.5, from_db(-3.0 * body))
+        y = peak(y, 2.9kHz, 1.2, from_db(2.5))
+        y = highpass(y, 65Hz)
+        y = y * compression(mono(y), 0.08, 1.0 + 5.0 * squeeze, 1ms, 120ms) * from_db(14.0 * squeeze) * level
+        let send = lowpass(mono(y), 6kHz)
+        let near = reflections(send, [7.1ms, 13.3ms, 19.9ms, 28.7ms], [0.5, 0.35, 0.25, 0.18], 37ms, 0.3)
+        let far = reflections(send, [9.7ms, 15.8ms, 23.4ms, 33.1ms], [0.5, 0.35, 0.25, 0.18], 41ms, 0.3)
+        let bright = highshelf(y.left, 4kHz, from_db(2.5)) + room * near
+        let warm = lowshelf(y.right, 250Hz, from_db(2.0)) + room * far
+        let pair = width(Stereo(bright, warm), spread)
+        let placed = balance(pair, place)
+        return Stereo(hardclip(placed.left * 0.5), hardclip(placed.right * 0.5))
+    }
+}
+
+test "the guitar plays in tune" {
+    let out = render(Guitar, notes: [note(57, at: 0s, length: 1s)], length: 1s)
+    assert pitch(out, from: 0.2s, to: 0.6s) in 218Hz to 222Hz
+}
+
+test "a muted string stops quickly" {
+    let out = render(Guitar, notes: [note(45, at: 0s, length: 0.5s)], length: 1.5s)
+    assert rms(out, from: 0.05s, to: 0.3s) > -40dB
+    assert rms(out, from: 1.2s, to: 1.5s) < -70dB
+}

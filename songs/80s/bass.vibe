@@ -1,0 +1,31 @@
+instrument Bass {
+    voices 2
+    steal oldest
+
+    param tone = 380Hz in 60Hz to 4kHz log
+    param punch = 30st in 0st to 48st
+    param resonance = 0.35 in 0.0 to 0.9
+    param sub = 0.7 in 0.0 to 1.0
+    param level = -6dB in -36dB to 0dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let amp = adsr(note.gate, attack: 2ms, decay: 180ms, sustain: 0.7, release: 50ms)
+        let pluck = adsr(note.gate, attack: 1ms, decay: 140ms, sustain: 0.0, release: 50ms)
+        let body = saw(note.freq) + sub * square(note.freq * 0.5)
+        let cutoff = min(tone * pow(punch, pluck * note.velocity), 12kHz)
+        let filtered = svf(body, cutoff, resonance)
+        let out = filtered.lp * amp * (0.5 + 0.5 * note.velocity) * 0.45
+        return Stereo(out, out)
+    }
+
+    process(signal: Stereo) -> Stereo {
+        return softclip(signal * level)
+    }
+}
+
+test "the bass plays in tune" {
+    let out = render(Bass, notes: [note(45, at: 0s, length: 0.5s)], length: 0.6s)
+    assert pitch(out, from: 0.2s, to: 0.5s) in 50Hz to 120Hz
+}

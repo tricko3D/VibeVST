@@ -1,0 +1,48 @@
+fn decay(time: Time) -> float {
+    state level = 1.0
+    let current = level
+    level = level * exp(-1.0 / max(samples(time), 1.0))
+    return current
+}
+
+instrument Vibes {
+    voices 12
+    steal quietest
+
+    param hardness = 0.45 in 0.0 to 1.0
+    param ring = 3.5s in 0.5s to 8s log
+    param motor = 5.2Hz in 1Hz to 9Hz log
+    param tremolo = 0.3 in 0.0 to 1.0
+    param place = 0.0 in -1.0 to 1.0
+    param level = -6dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let f = note.freq
+        let v = note.velocity
+        let h = hardness * (0.5 + 0.5 * v)
+        let t60 = ring * clamp(pow(440Hz / f, 0.6), 0.3, 1.8)
+        let m1 = sine(f) * decay(t60 / 6.9)
+        let m2 = sine(f * 3.984) * decay(0.9s / 6.9) * 0.35 * h
+        let m3 = sine(f * 9.92) * decay(0.25s / 6.9) * 0.12 * h * h
+        let contact = min(note.age / (1ms + 3ms * (1.0 - h)), 1.0)
+        let tick = bandpass(noise(), 3kHz, 1.0) * decay(2ms) * 0.06 * h
+        let damper = adsr(note.gate, attack: 0.5ms, decay: 1ms, sustain: 1.0, release: 250ms)
+        let y = ((m1 + m2 + m3) * contact * v + tick) * damper
+        return Stereo(y, y)
+    }
+
+    process(signal: Stereo) -> Stereo {
+        let x = highpass(dcblock(signal.left), 120Hz)
+        let swell = 1.0 - tremolo * (0.5 + 0.5 * sine(motor))
+        let y = x * swell * level * 0.6
+        let p = clamp(place, -1.0, 1.0)
+        return Stereo(hardclip(y * min(1.0, 1.0 - p)), hardclip(y * min(1.0, 1.0 + p)))
+    }
+}
+
+test "the vibraphone plays in tune" {
+    let out = render(Vibes, notes: [note(69, at: 0s, length: 1s)], params: (tremolo: 0.0), length: 1s)
+    assert pitch(out, from: 0.2s, to: 0.7s) in 436Hz to 444Hz
+}

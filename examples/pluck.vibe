@@ -1,0 +1,40 @@
+instrument Pluck {
+    voices 6
+    steal oldest
+
+    param brightness = 0.5 in 0.0 to 1.0
+    param sustain = 3s in 0.2s to 10s log
+    param level = -6dB in -36dB to 0dB smooth 20ms
+
+    voice(note: Note) -> Stereo {
+        state string = delayline(50ms)
+
+        let period = 1.0 / note.freq
+        let excite = if note.age < period { noise() * note.velocity } else { 0.0 }
+        let feedback = pow(0.001, period / sustain)
+        let back = string.read_cubic(period - 0.5 / samplerate)
+        state previous = 0.0
+        let damped = mix(back, 0.5 * (back + previous), 1.0 - brightness)
+        previous = back
+        let y = excite + feedback * damped
+        string.write(y)
+
+        let damper = adsr(note.gate, attack: 1ms, decay: 1ms, sustain: 1.0, release: 120ms)
+        return pan(y * damper, 0.0)
+    }
+
+    process(signal: Stereo) -> Stereo {
+        return softclip(dcblock(signal) * level)
+    }
+}
+
+test "a plucked A3 rings at 220 Hz" {
+    let out = render(Pluck, notes: [note(57, at: 0s, length: 1s)], length: 1s)
+    assert pitch(out, from: 0.2s, to: 0.6s) in 219Hz to 221Hz
+}
+
+test "a plucked string fades" {
+    let out = render(Pluck, notes: [note(57, at: 0s, length: 2s)], params: (sustain: 0.5s), length: 2s)
+    assert rms(out, from: 0.05s, to: 0.15s) > -40dB
+    assert rms(out, from: 1.5s, to: 2s) < -60dB
+}

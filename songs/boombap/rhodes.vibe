@@ -1,0 +1,57 @@
+fn decay(time: Time) -> float {
+    state level = 1.0
+    let current = level
+    level = level * exp(-1.0 / max(samples(time), 1.0))
+    return current
+}
+
+instrument Rhodes {
+    voices 12
+    steal quietest
+
+    param bark = 0.45 in 0.0 to 1.0
+    param bell = 0.45 in 0.0 to 1.0
+    param ring = 4s in 1s to 10s log
+    param rate = 4.2Hz in 0.5Hz to 9Hz log
+    param depth = 0.3 in 0.0 to 1.0
+    param warmth = 0.5 in 0.0 to 1.0
+    param level = -6dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    voice(note: Note) -> Stereo {
+        let f = note.freq
+        let v = note.velocity
+        let t60 = ring * clamp(pow(220Hz / f, 0.5), 0.35, 2.0)
+        let tine = sine(f) * (0.8 * decay(t60 / 6.9) + 0.2 * decay(t60 / 20.0))
+        let chime = sine(f * 7.0) * decay(15ms + 25ms * clamp(220Hz / f, 0.3, 2.0)) * bell * v
+        let hammer = lowpass(noise(), 1.8kHz) * decay(3ms) * 0.25 * v
+        let x = (tine + 0.35 * chime + hammer) * (0.25 + 0.75 * v)
+        let drive = 0.6 + 2.6 * bark * v
+        let bias = 0.35
+        let pickup = (tanh(drive * (x + bias)) - tanh(drive * bias)) / drive
+        let damper = adsr(note.gate, attack: 0.6ms, decay: 1ms, sustain: 1.0, release: 160ms)
+        let y = pickup * damper
+        return Stereo(y, y)
+    }
+
+    process(signal: Stereo) -> Stereo {
+        let x = dcblock(signal.left)
+        let lfo = sine(rate) * depth
+        let left = x * (1.0 + lfo) / (1.0 + depth)
+        let right = x * (1.0 - lfo) / (1.0 + depth)
+        let shaped = highshelf(lowshelf(Stereo(left, right), 220Hz, from_db(2.0 * warmth)), 4.5kHz, from_db(-5.0 * warmth))
+        return Stereo(hardclip(shaped.left * level), hardclip(shaped.right * level))
+    }
+}
+
+test "the rhodes plays in tune" {
+    let out = render(Rhodes, notes: [note(60, at: 0s, length: 1s)], params: (depth: 0.0), length: 1s)
+    assert pitch(out, from: 0.2s, to: 0.7s) in 259Hz to 264Hz
+}
+
+test "the damper stops a note" {
+    let out = render(Rhodes, notes: [note(60, at: 0s, length: 0.3s)], length: 1.5s)
+    assert rms(out, from: 0.05s, to: 0.25s) > -30dB
+    assert rms(out, from: 1.3s, to: 1.5s) < -70dB
+}

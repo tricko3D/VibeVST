@@ -1,0 +1,249 @@
+fn clamp(x, low, high) {
+    return min(max(x, low), high)
+}
+
+fn mix(a, b, t: float) {
+    return a + (b - a) * t
+}
+
+fn mtof(pitch: float) -> Freq {
+    return 440Hz * pow(2.0, (pitch - 69.0) / 12.0)
+}
+
+fn ftom(freq: Freq) -> float {
+    return 69.0 + 12.0 * log2(freq / 440Hz)
+}
+
+fn db(x: float) -> float {
+    return 20.0 * log10(x)
+}
+
+fn from_db(x: float) -> float {
+    return pow(10.0, x / 20.0)
+}
+
+fn phasor(freq: Freq) -> float
+    ensures { result in 0.0 to 1.0 }
+{
+    state phase = 0.0
+    let current = phase
+    phase = frac(phase + freq / samplerate)
+    return current
+}
+
+fn sine(freq: Freq) -> float {
+    return sin(tau * phasor(freq))
+}
+
+fn polyblep(t: float, dt: float) -> float {
+    if t < dt {
+        let x = t / dt
+        return 2.0 * x - x * x - 1.0
+    }
+    if t > 1.0 - dt {
+        let x = (t - 1.0) / dt
+        return x * x + 2.0 * x + 1.0
+    }
+    return 0.0
+}
+
+fn saw(freq: Freq) -> float {
+    let t = phasor(freq)
+    let dt = min(abs(freq / samplerate), 0.5)
+    return 2.0 * t - 1.0 - polyblep(t, dt)
+}
+
+fn square(freq: Freq) -> float {
+    let t = phasor(freq)
+    let dt = min(abs(freq / samplerate), 0.5)
+    let naive = if t < 0.5 { 1.0 } else { -1.0 }
+    return naive + polyblep(t, dt) - polyblep(frac(t + 0.5), dt)
+}
+
+fn triangle(freq: Freq) -> float {
+    return 1.0 - 4.0 * abs(phasor(freq) - 0.5)
+}
+
+fn curve(time: Time) -> float {
+    return exp(-log(1.0001 / 0.0001) / max(samples(time), 1.0))
+}
+
+fn adsr(gate: bool, attack: Time, decay: Time, sustain: float, release: Time) -> float
+    ensures { result in 0.0 to 1.0 }
+{
+    state level = 0.0
+    state stage = 0
+    state open = false
+    let target = clamp(sustain, 0.0, 1.0)
+    if gate && !open {
+        stage = 1
+    }
+    if !gate && open {
+        stage = 3
+    }
+    open = gate
+    if stage == 1 {
+        level = min(level + 1.0 / max(samples(attack), 1.0), 1.0)
+        if level >= 1.0 {
+            stage = 2
+        }
+    } else if stage == 2 {
+        let c = curve(decay)
+        level = max(target - 0.0001 + (level - target + 0.0001) * c, target)
+    } else if stage == 3 {
+        let c = curve(release)
+        level = max(-0.0001 + (level + 0.0001) * c, 0.0)
+        if level <= 0.0 {
+            stage = 0
+        }
+    }
+    return level
+}
+
+fn ar(gate: bool, attack: Time, release: Time) -> float
+    ensures { result in 0.0 to 1.0 }
+{
+    return adsr(gate, attack: attack, decay: 1ms, sustain: 1.0, release: release)
+}
+
+fn lag(x: float, time: Time) -> float {
+    state y = 0.0
+    let c = exp(-1.0 / max(samples(time), 1.0))
+    y = x + (y - x) * c
+    return y
+}
+
+fn follow(x: float, attack: Time, release: Time) -> float {
+    state level = 0.0
+    let input = abs(x)
+    let c = if input > level { exp(-1.0 / max(samples(attack), 1.0)) } else { exp(-1.0 / max(samples(release), 1.0)) }
+    level = input + (level - input) * c
+    return level
+}
+
+fn onepole(x: float, cutoff: Freq) -> float {
+    state y = 0.0
+    y += (1.0 - exp(-tau * cutoff / samplerate)) * (x - y)
+    return y
+}
+
+fn prewarp(freq: Freq) -> float {
+    return tan(pi * clamp(freq, 1Hz, 0.49 * samplerate) / samplerate)
+}
+
+fn svf_core(x: float, g: float, k: float) -> (low: float, band: float) {
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    let a2 = g * a1
+    let a3 = g * a2
+    state ic1 = 0.0
+    state ic2 = 0.0
+    let v3 = x - ic2
+    let v1 = a1 * ic1 + a2 * v3
+    let v2 = ic2 + a2 * ic1 + a3 * v3
+    ic1 = 2.0 * v1 - ic1
+    ic2 = 2.0 * v2 - ic2
+    return (low: v2, band: v1)
+}
+
+fn svf(x: float, cutoff: Freq, resonance: float) -> (lp: float, bp: float, hp: float, notch: float)
+    requires { cutoff > 0Hz }
+{
+    let k = 2.0 - 2.0 * clamp(resonance, 0.0, 0.99)
+    let s = svf_core(x, prewarp(cutoff), k)
+    return (lp: s.low, bp: s.band, hp: x - k * s.band - s.low, notch: x - k * s.band)
+}
+
+fn lowpass(x: float, cutoff: Freq, q: float = 0.707) -> float
+    requires { cutoff > 0Hz }
+    requires { q > 0.0 }
+{
+    return svf_core(x, prewarp(cutoff), 1.0 / q).low
+}
+
+fn bandpass(x: float, cutoff: Freq, q: float = 0.707) -> float
+    requires { cutoff > 0Hz }
+    requires { q > 0.0 }
+{
+    return svf_core(x, prewarp(cutoff), 1.0 / q).band
+}
+
+fn highpass(x: float, cutoff: Freq, q: float = 0.707) -> float
+    requires { cutoff > 0Hz }
+    requires { q > 0.0 }
+{
+    let k = 1.0 / q
+    let s = svf_core(x, prewarp(cutoff), k)
+    return x - k * s.band - s.low
+}
+
+fn peak(x: float, freq: Freq, q: float, gain: float) -> float
+    requires { freq > 0Hz }
+    requires { q > 0.0 }
+    requires { gain > 0.0 }
+{
+    let a = sqrt(gain)
+    let k = 1.0 / (q * a)
+    let s = svf_core(x, prewarp(freq), k)
+    return x + k * (a * a - 1.0) * s.band
+}
+
+fn lowshelf(x: float, freq: Freq, gain: float, q: float = 0.707) -> float
+    requires { freq > 0Hz }
+    requires { gain > 0.0 }
+{
+    let a = sqrt(gain)
+    let k = 1.0 / q
+    let s = svf_core(x, prewarp(freq) / sqrt(a), k)
+    return x + k * (a - 1.0) * s.band + (a * a - 1.0) * s.low
+}
+
+fn highshelf(x: float, freq: Freq, gain: float, q: float = 0.707) -> float
+    requires { freq > 0Hz }
+    requires { gain > 0.0 }
+{
+    let a = sqrt(gain)
+    let k = 1.0 / q
+    let s = svf_core(x, prewarp(freq) * sqrt(a), k)
+    return a * a * x + k * (1.0 - a) * a * s.band + (1.0 - a * a) * s.low
+}
+
+fn dcblock(x: float) -> float {
+    state previous_in = 0.0
+    state previous_out = 0.0
+    let r = exp(-tau * 10Hz / samplerate)
+    let y = x - previous_in + r * previous_out
+    previous_in = x
+    previous_out = y
+    return y
+}
+
+fn softclip(x: float) -> float
+    ensures { result in -1.0 to 1.0 }
+{
+    return x / (1.0 + abs(x))
+}
+
+fn hardclip(x: float, limit: float = 1.0) -> float {
+    return clamp(x, -limit, limit)
+}
+
+fn fold(x: float) -> float
+    ensures { result in -1.0 to 1.0 }
+{
+    return 1.0 - 4.0 * abs(frac((x + 1.0) / 4.0) - 0.5)
+}
+
+fn pan(x: float, position: float) -> Stereo {
+    let angle = (clamp(position, -1.0, 1.0) + 1.0) * pi / 4.0
+    return Stereo(x * cos(angle), x * sin(angle))
+}
+
+fn mono(x: Stereo) -> float {
+    return 0.5 * (x.left + x.right)
+}
+
+fn width(x: Stereo, amount: float) -> Stereo {
+    let mid = 0.5 * (x.left + x.right)
+    let side = 0.5 * (x.left - x.right) * amount
+    return Stereo(mid + side, mid - side)
+}

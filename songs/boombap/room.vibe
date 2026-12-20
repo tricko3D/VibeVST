@@ -1,0 +1,51 @@
+fn allpass(x: float, time: Time, g: float) -> float {
+    state line = delayline(30ms)
+    let delayed = line.read(time)
+    let w = x + g * delayed
+    line.write(w)
+    return delayed - g * w
+}
+
+effect Room {
+    param size = 0.82 in 0.3 to 0.95
+    param damping = 5kHz in 1kHz to 16kHz log
+    param predelay = 18ms in 0ms to 120ms
+    param low_cut = 220Hz in 20Hz to 1kHz log
+    param diffusion = 0.7 in 0.0 to 0.85
+    param level = 0dB in -36dB to 6dB smooth 20ms
+
+    ensures { abs(output) <= 1.0 }
+
+    process(input: Stereo) -> Stereo {
+        state lines = [delayline(120ms); 8]
+        state pre = delayline(150ms)
+
+        let lengths = [29.7ms, 37.1ms, 41.1ms, 43.7ms, 53.3ms, 59.9ms, 67.7ms, 73.1ms]
+        let rates = [0.31Hz, 0.37Hz, 0.43Hz, 0.53Hz, 0.59Hz, 0.67Hz, 0.71Hz, 0.79Hz]
+
+        pre.write(highpass(mono(input), low_cut))
+        let x = allpass(allpass(allpass(allpass(pre.read(predelay), 4.7ms, diffusion), 3.6ms, diffusion), 12.7ms, 0.85 * diffusion), 9.3ms, 0.85 * diffusion)
+
+        var taps = [0.0; 8]
+        var total = 0.0
+        for i in 0..8 {
+            let wobble = 0.25ms * sine(rates[i])
+            taps[i] = onepole(lines[i].read_cubic(lengths[i] + wobble), damping)
+            total += taps[i]
+        }
+        let reflect = total * 2.0 / 8.0
+        for i in 0..8 {
+            lines[i].write(x + size * (taps[i] - reflect))
+        }
+
+        let left = taps[0] - taps[2] + taps[4] - taps[6] + 0.5 * (taps[1] - taps[7])
+        let right = taps[1] - taps[3] + taps[5] - taps[7] + 0.5 * (taps[2] - taps[4])
+        return Stereo(hardclip(0.3 * left * level), hardclip(0.3 * right * level))
+    }
+}
+
+test "the room rings and dies away" {
+    let out = render(Room, input: impulse(), length: 6s)
+    assert rms(out, from: 0.05s, to: 0.5s) > -60dB
+    assert rms(out, from: 5s, to: 6s) < -80dB
+}
